@@ -92,6 +92,7 @@ namespace lvk
 
     private:
         bool m_FrameInitialized = false;
+        bool m_CudaDisabled = false;
         cv::UMat m_PreviousFrame, m_CurrentFrame;
 
         FeatureDetector m_FeatureDetector;

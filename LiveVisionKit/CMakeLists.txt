@@ -46,6 +46,15 @@ target_link_libraries(
     Eigen3::Eigen
 )
 
+option(LVK_ENABLE_CUDA "Experimental NVIDIA CUDA sparse tracking" OFF)
+if(LVK_ENABLE_CUDA)
+    if(NOT TARGET opencv_cudaoptflow)
+        message(FATAL_ERROR "LVK_ENABLE_CUDA requires CUDA-enabled OpenCV with cudaoptflow")
+    endif()
+    target_compile_definitions(${PROJECT_NAME} PRIVATE LVK_ENABLE_CUDA=1)
+    target_link_libraries(${PROJECT_NAME} opencv_cudaoptflow)
+endif()
+
 if(UNIX)
 # Required by opencv_highgui on Linux
 target_link_libraries(

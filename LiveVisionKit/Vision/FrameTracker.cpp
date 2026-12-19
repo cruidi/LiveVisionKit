@@ -16,6 +16,10 @@
 //     **********************************************************************
 
 #include "FrameTracker.hpp"
+#ifdef LVK_ENABLE_CUDA
+#include <opencv2/core/cuda.hpp>
+#include <opencv2/cudaoptflow.hpp>
+#endif
 
 #include "Directives.hpp"
 #include "Math/Homography.hpp"
@@ -137,13 +141,50 @@ namespace lvk
             m_TrackedPoints.emplace_back(feature.pt);
 
 		// Match tracking points.
-        m_OpticalTracker->calc(
-            m_PreviousFrame,
-            m_CurrentFrame,
-            m_TrackedPoints,
-            m_MatchedPoints,
-            m_MatchStatus
-        );
+        bool used_cuda = false;
+#ifdef LVK_ENABLE_CUDA
+        if (!m_CudaDisabled) {
+            try {
+                if (cv::cuda::getCudaEnabledDeviceCount() <= 0) {
+                    m_CudaDisabled = true;
+                } else {
+                    cv::cuda::GpuMat prev, curr, points, matched, status;
+                    prev.upload(m_PreviousFrame.getMat(cv::ACCESS_READ));
+                    curr.upload(m_CurrentFrame.getMat(cv::ACCESS_READ));
+                    points.upload(cv::Mat(1, static_cast<int>(m_TrackedPoints.size()),
+                                          CV_32FC2, m_TrackedPoints.data()));
+                    auto lk = cv::cuda::SparsePyrLKOpticalFlow::create(
+                        OPTICAL_TRACKER_WIN_SIZE, OPTICAL_TRACKER_PYR_LEVELS,
+                        OPTICAL_TRACKER_MAX_ITERS, false);
+                    lk->calc(prev, curr, points, matched, status);
+                    cv::Mat host_matched, host_status;
+                    matched.download(host_matched);
+                    status.download(host_status);
+                    if (host_matched.type() != CV_32FC2 ||
+                        host_status.type() != CV_8UC1 ||
+                        host_matched.total() != m_TrackedPoints.size() ||
+                        host_status.total() != m_TrackedPoints.size()) {
+                        CV_Error(cv::Error::StsError, "Unexpected CUDA tracking result");
+                    }
+                    if (!host_matched.isContinuous()) host_matched = host_matched.clone();
+                    if (!host_status.isContinuous()) host_status = host_status.clone();
+                    m_MatchedPoints.assign(host_matched.ptr<cv::Point2f>(),
+                        host_matched.ptr<cv::Point2f>() + host_matched.total());
+                    m_MatchStatus.assign(host_status.ptr<uint8_t>(),
+                        host_status.ptr<uint8_t>() + host_status.total());
+                    used_cuda = true;
+                }
+            } catch (const cv::Exception&) {
+                m_CudaDisabled = true;
+                m_MatchedPoints.clear();
+                m_MatchStatus.clear();
+            }
+        }
+#endif
+        if (!used_cuda) {
+            m_OpticalTracker->calc(m_PreviousFrame, m_CurrentFrame,
+                                  m_TrackedPoints, m_MatchedPoints, m_MatchStatus);
+        }
 
         // Filter out unmatched points
         fast_filter(m_TrackedFeatures, m_TrackedPoints, m_MatchedPoints, m_MatchStatus);
